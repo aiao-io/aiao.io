@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { unstable_readConfig } from 'wrangler';
 import { isDeploymentUrl, previewDomain, previewName, previewUrl, productionUrl, workerName } from './site.mjs';
 
-const config = unstable_readConfig({ config: new URL('../wrangler.jsonc', import.meta.url).pathname });
+const config = unstable_readConfig({ config: fileURLToPath(new URL('../wrangler.jsonc', import.meta.url)) });
 
 test('脚本里的 Worker 名与 wrangler.jsonc 一致', () => {
   assert.equal(config.name, workerName);

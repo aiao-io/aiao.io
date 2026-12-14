@@ -38,10 +38,17 @@ pnpm check-format   # 格式检查（pnpm format 自动修复）
 
 在 GitHub 仓库 Settings → Secrets and variables → Actions 中配置：
 
-| Secret                  | 说明                                                                                                           |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `CLOUDFLARE_API_TOKEN`  | Cloudflare API Token，用「Edit Cloudflare Workers」模板创建，账户限定为 aiao.io 所在账户、区域限定为 `aiao.io` |
-| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare 账户 ID                                                                                             |
+| Secret                  | 说明                              |
+| ----------------------- | --------------------------------- |
+| `CLOUDFLARE_API_TOKEN`  | 账户级 API Token（权限见下）      |
+| `CLOUDFLARE_ACCOUNT_ID` | aiao.io 所在的 Cloudflare 账户 ID |
+
+API Token 在 Cloudflare 控制台「Manage Account → Account API Tokens」创建，按最小权限只给：
+
+- Workers：单个 Worker `aiao-website` 的 **Editor**（发布正式版、发布与删除 Preview）
+- Zone `aiao.io`：**Workers Routes Write**（`wrangler deploy` 同步路由和自定义域名时需要）
+
+也可以用「Edit Cloudflare Workers」模板，把账户和区域限定为 aiao.io 所在账户和 `aiao.io`。
 
 `wrangler.jsonc` 里的自定义域名按整组同步：`wrangler deploy` 会删除线上存在、配置里没有的自定义域名（连同它的 DNS 记录），所以在 Cloudflare 控制台增删域名后，要同步改这里。
 
