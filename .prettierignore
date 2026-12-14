@@ -1,0 +1,8 @@
+node_modules/
+pnpm-lock.yaml
+dist/
+.wrangler/
+
+# 站点源码按手写格式维护（CSS 一条规则一行、i18n 文案表一条一行），不交给 Prettier 重排
+src/
+public/

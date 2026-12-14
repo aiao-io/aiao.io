@@ -1,0 +1,10 @@
+{
+  "arrowParens": "avoid",
+  "attributeSort": "ASC",
+  "experimentalTernaries": true,
+  "plugins": ["prettier-plugin-organize-attributes"],
+  "printWidth": 120,
+  "semi": true,
+  "singleQuote": true,
+  "trailingComma": "none"
+}

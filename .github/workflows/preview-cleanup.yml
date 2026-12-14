@@ -1,0 +1,66 @@
+name: Preview cleanup
+
+# PR 关闭或合并后删除它的 Worker Preview（含全部部署），并把预览评论改为「已删除」。
+#
+# 用 pull_request_target：运行的是默认分支上的这份工作流和脚本，不检出、不执行 PR 的代码，
+# 因此可以安全地拿部署凭据，也不依赖已关闭 PR 的 merge ref。只用 Node 内置模块，不安装依赖。
+
+on:
+  pull_request_target:
+    types: [closed]
+  workflow_dispatch:
+    inputs:
+      pr-number:
+        description: 已关闭或合并的 PR 编号
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  cleanup:
+    # fork 与 Dependabot 的 PR 从不发布预览，无需清理。
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # 与 ci.yml 的 preview job 同组：同一个 PR 的发布与删除不会同时进行。
+    concurrency:
+      group: preview-pr-${{ github.event.pull_request.number || inputs.pr-number }}
+      cancel-in-progress: false
+    env:
+      PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr-number }}
+      PR_STATE: closed
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      # 排队期间 PR 可能已被重新打开，那时不能删除。
+      - name: Check PR is still closed
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/pull-request.mjs state
+
+      - name: Delete preview
+        if: steps.current.outputs.eligible == 'true'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node scripts/preview.mjs delete
+
+      - name: Mark preview comment as deleted
+        if: steps.current.outputs.eligible == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/pull-request.mjs comment

@@ -1,0 +1,19 @@
+name: Setup
+description: 安装 pnpm，按 .nvmrc 安装 Node，并按锁文件安装依赖。
+
+runs:
+  using: composite
+  steps:
+    # 第三方 action 一律钉 commit SHA（tag 可以被改写），尾注版本号供 Dependabot 识别和升级。
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      with:
+        run_install: false
+
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version-file: .nvmrc
+        cache: pnpm
+
+    - name: Install dependencies
+      shell: bash
+      run: pnpm install --frozen-lockfile

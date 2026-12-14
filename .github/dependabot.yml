@@ -1,0 +1,23 @@
+# 工作流里的 action 钉的是 commit SHA，只有 Dependabot 会连同尾注版本号一起升级它们；
+# composite action 的目录必须单独列出，`/` 只覆盖 .github/workflows/。
+version: 2
+
+updates:
+  - package-ecosystem: github-actions
+    directories:
+      - '/'
+      - '/.github/actions/setup'
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']
+
+  - package-ecosystem: npm
+    directory: '/'
+    schedule:
+      interval: weekly
+    groups:
+      minor-and-patch:
+        patterns: ['*']
+        update-types: ['minor', 'patch']

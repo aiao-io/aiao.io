@@ -1,0 +1,36 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "aiao-website",
+  "compatibility_date": "2026-11-07",
+  // 正式站只走 aiao.io/* 路由；workers.dev 与 Version URL 关闭（*.workers.dev 在国内无法访问）。
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "404-page"
+  },
+  // 自定义域名按整组同步：这里少写一个，wrangler deploy 就会把线上那个连同 DNS 记录一起删掉。
+  "routes": [
+    {
+      "pattern": "aiao.io/*",
+      "zone_name": "aiao.io"
+    },
+    {
+      "pattern": "aiao.io",
+      "custom_domain": true
+    },
+    {
+      "pattern": "www.aiao.io",
+      "custom_domain": true
+    },
+    // 只承载 PR 预览：pr-<编号>.preview.aiao.io，由 wrangler preview 发布。
+    {
+      "pattern": "preview.aiao.io",
+      "custom_domain": true,
+      "enabled": false,
+      "previews_enabled": true
+    }
+  ],
+  // 预览与正式共用顶层配置；纯静态站没有需要隔离的变量或绑定。
+  "previews": {}
+}

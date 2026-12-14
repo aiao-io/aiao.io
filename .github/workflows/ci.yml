@@ -1,0 +1,225 @@
+name: CI
+
+# main 分支是正式版：构建通过后 wrangler deploy 发布到 aiao.io / www.aiao.io。
+# PR 是预览版：本仓库分支发起的 PR 构建通过后 wrangler preview 发布到 pr-<编号>.preview.aiao.io，
+# 并在 PR 里维护一条预览评论；PR 关闭或合并后由 preview-cleanup.yml 删除。
+#
+# build 跑的是提交里的代码，不拿任何部署凭据；发布 job 只部署 build 上传的产物。
+# fork 与 Dependabot 的 PR 拿不到仓库 secrets，只构建、不发布预览。
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # PR 的新提交取消旧的运行；main 上排队不取消，每个提交都有结论，发布按顺序进行。
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  WRANGLER_SEND_METRICS: 'false'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup
+
+      - name: Check format
+        run: pnpm check-format
+
+      - name: Test
+        run: pnpm test
+
+      - name: Build
+        run: pnpm build
+
+      - name: Upload build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist
+          # dist/.assetsignore 是隐藏文件，默认不会被上传。
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
+  production:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: production
+      url: https://aiao.io
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup
+
+      - name: Download build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+
+      - name: Check deployment credentials
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -z "$CLOUDFLARE_ACCOUNT_ID" ] || [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo '::error::缺少 CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN，无法发布（见 README「发布」）。'
+            exit 1
+          fi
+
+      - name: Deploy to Cloudflare
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: pnpm exec wrangler deploy --message "main $GITHUB_SHA"
+
+      - name: Verify aiao.io
+        run: node scripts/verify.mjs https://aiao.io/
+
+      - name: Verify www.aiao.io
+        run: node scripts/verify.mjs https://www.aiao.io/
+
+      - name: Write deployment summary
+        run: |
+          {
+            echo "已发布 \`$GITHUB_SHA\` 到正式站：https://aiao.io 、https://www.aiao.io"
+            echo
+            echo '回滚：`pnpm exec wrangler rollback`（或在 Cloudflare 控制台 Workers → aiao-website → Deployments 选择旧版本）'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  preview:
+    needs: build
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
+      github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    # 与 preview-cleanup.yml 同组：同一个 PR 的发布与删除不会同时进行。
+    concurrency:
+      group: preview-pr-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    outputs:
+      preview-url: ${{ steps.urls.outputs.preview-url }}
+      deployment-url: ${{ steps.urls.outputs.deployment-url }}
+    env:
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup
+
+      - name: Download build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+
+      # 排队期间 PR 可能已关闭或有了新提交，过时的构建不再发布。
+      - name: Check PR is still current
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_STATE: open
+        run: node scripts/pull-request.mjs state
+
+      - name: Check deployment credentials
+        if: steps.current.outputs.eligible == 'true'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -z "$CLOUDFLARE_ACCOUNT_ID" ] || [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo '::error::缺少 CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN，无法发布预览（见 README「发布」）。'
+            exit 1
+          fi
+
+      - name: Deploy preview
+        if: steps.current.outputs.eligible == 'true'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-output.ndjson
+        run: pnpm exec wrangler preview --name "pr-$PR_NUMBER" --message "PR #$PR_NUMBER $PR_HEAD_SHA"
+
+      - name: Read preview URLs
+        id: urls
+        if: steps.current.outputs.eligible == 'true'
+        run: node scripts/preview.mjs outputs "$RUNNER_TEMP/wrangler-output.ndjson"
+
+      - name: Verify preview
+        if: steps.current.outputs.eligible == 'true'
+        env:
+          PREVIEW_URL: ${{ steps.urls.outputs.preview-url }}
+        run: node scripts/verify.mjs "$PREVIEW_URL" --preview
+
+      - name: Write deployment summary
+        if: steps.current.outputs.eligible == 'true'
+        env:
+          PREVIEW_URL: ${{ steps.urls.outputs.preview-url }}
+          DEPLOYMENT_URL: ${{ steps.urls.outputs.deployment-url }}
+        run: |
+          {
+            echo "PR #$PR_NUMBER 预览：$PREVIEW_URL"
+            echo
+            echo "本次部署：$DEPLOYMENT_URL"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  preview-comment:
+    needs: preview
+    if: needs.preview.outputs.preview-url != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: preview-comment-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # 评论脚本只用 Node 内置模块，不安装依赖。
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Update preview comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_STATE: open
+          PREVIEW_URL: ${{ needs.preview.outputs.preview-url }}
+          DEPLOYMENT_URL: ${{ needs.preview.outputs.deployment-url }}
+        run: node scripts/pull-request.mjs comment

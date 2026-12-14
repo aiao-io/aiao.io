@@ -1,0 +1,5 @@
+# pnpm 10 默认拦截依赖的构建脚本。这两个包的二进制由各自的平台可选依赖提供，
+# 构建、发布都不需要它们的 postinstall，这里显式记录为不执行。
+allowBuilds:
+  esbuild: false
+  workerd: false
